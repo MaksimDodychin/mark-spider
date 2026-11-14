@@ -149,7 +149,7 @@
   <link rel="apple-touch-icon-precomposed" sizes="180x180" href="apple-touch-icon.png">
   <meta name="msapplication-TileImage" content="icon-192.png">
   <meta name="msapplication-TileColor" content="#c81414">
-  <script>window.__APP_VER = "bb364275d2";</script>
+  <script>window.__APP_VER = "334a2b9f0b";</script>
 </head>
 <body>
 <div id="app"></div>
@@ -1276,7 +1276,7 @@ function camFor(P, cam, dt) {
   const ph=P.userData.heading,fx=Math.sin(ph),fz=Math.cos(ph);
   const desired=5.2+dangerLevel*2.2,ch=2.7+dangerLevel*2.0;
   let cd=desired;
-  const inMaze=state==='play'||state==='spider'||state==='secretMaze';
+  const inMaze=state==='netHunt'||state==='play'||state==='spider'||state==='secretMaze';
   const lensFree=(x,z)=>{for(const [dx,dz] of [[0,0],[.25,0],[-.25,0],[0,.25],[0,-.25]]){const c=cellOf(x+dx,z+dz);if(isBlocked(c.r,c.c))return false;}return true;};
   if(inMaze){cd=.45;for(let t=.45;t<=desired;t+=.18){if(!lensFree(P.userData.x-fx*t,P.userData.z-fz*t))break;cd=t;}}
   const target=new THREE.Vector3(P.userData.x-fx*cd,ch,P.userData.z-fz*cd);
@@ -1594,7 +1594,7 @@ function placeTrialMesh(mesh,x,y,z) {
 function trialStartPosition(x,z,heading) {
   Object.assign(player.userData,{x,z,y:0,vy:0,grounded:true,heading});
   player.position.set(x,0,z); player.rotation.y=heading; ставимВторого();
-  for (const p of trialPlayers()){p.userData.webSlow=0;p.userData.approachedExit=false;}
+  for (const p of trialPlayers()){p.userData.webSlow=0;}
   updateCamera(1);
 }
 function addTrialFly(x,z) {
@@ -1781,7 +1781,7 @@ function beginWebExit(){
     swirl.add(layer(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path),25,.048,5,false),0x77ecff,.94));
   }
   portal.visible=false;
-  trial.exit={time:0,sparks,speeds,flash,portal,swirl,centre,ready:false};
+  trial.exit={time:0,sparks,speeds,flash,portal,swirl,centre};
   document.getElementById('keysHud').textContent='🕸 Паук побеждён!';
   document.getElementById('hint').textContent='Паутина дрожит…';
 }
@@ -1800,30 +1800,14 @@ function tickWebExit(dt){
   const portal=e.portal;
   portal.visible=t>=.65;portal.scale.setScalar(Math.min(1,Math.max(.01,(t-.65)*1.8)));
   e.swirl.rotation.z=-1.8*t;
-  if(t<2.15){
-    const reveal=THREE.MathUtils.smoothstep(t,.60,1.95);
-    const focus=e.centre.clone().lerp(portal.position,reveal);
-    for(const cam of (вдвоём?[camera,camera2]:[camera])){
-      cam.position.copy(focus);cam.position.y+=2.3;cam.position.z+=8.2;cam.lookAt(focus);
-    }
-    return;
+  const reveal=THREE.MathUtils.smoothstep(t,.60,1.95);
+  const focus=e.centre.clone().lerp(portal.position,reveal);
+  const pull=THREE.MathUtils.smoothstep(t,1.95,3);
+  for(const cam of (вдвоём?[camera,camera2]:[camera])){
+    cam.position.copy(focus);cam.position.y+=2.3*(1-pull);cam.position.z+=8.2*(1-pull)+.1;cam.lookAt(focus);
   }
-  if(!e.ready){
-    e.ready=true;
-    for(const bug of trialPlayers()){
-      const u=bug.userData;u.heading=Math.atan2(portal.position.x-u.x,portal.position.z-u.z);
-    }
-    document.getElementById('hint').textContent='Войди в светящийся портал в центре паутины, чтобы вернуться в лобби.';
-  }
-  readControls();movePlayer(dt,(x,z)=>Math.hypot(x,z)<ARENA_RADIUS-.8);
-  portal.rotation.y=Math.atan2(player.userData.x-portal.position.x,player.userData.z-portal.position.z);
-  updateCamera(dt);
-  // В парном режиме второй жучок мог уже стоять в центре в момент победы.
-  for(const bug of trialPlayers()){
-    const u=bug.userData;
-    if(dist(u.x,u.z,portal.position.x,portal.position.z)>1.45)u.approachedExit=true;
-    else if(u.approachedExit){enterLobby();showToast('🕸 Секретный босс побеждён!');return;}
-  }
+  if(t>=1.95) document.getElementById('hint').textContent='Портал переносит тебя в лобби…';
+  if(t>=3){enterLobby();showToast('🕸 Секретный босс побеждён!');}
 }
 
 function finishTrial(win) {
@@ -1866,7 +1850,8 @@ function tick() {
   if(artPaused){drawFrame();return;}
   const now = performance.now() * 0.001;
 
-  if (state === 'play') {
+  if(state==='netHunt'){readControls();movePlayer(dt,isFree);updateCamera(dt);}
+  else if (state === 'play') {
     sanitize(player); sanitize(spider); for (const b of bots) sanitize(b);
     if (graceT > 0) graceT -= dt;
     gameTime += dt;
@@ -2137,13 +2122,30 @@ function мкПодпись(имя, цвет) {
   return sp;
 }
 
+window.МКДогонялки=(hunter)=>{
+  document.getElementById('startScreen').style.display='none';initAudio();
+  clearWorld();showMazeWorld();mazeFloor.visible=true;
+  // У всех участников одна и та же схема коридоров с поперечными ходами.
+  MAZE=['###########','#.........#','#.###.###.#','#...#...#.#','#.#.#.#.#.#','#.#.....#.#','#.###.###.#','#.........#','###########'];
+  ROWS=MAZE.length;COLS=MAZE[0].length;artStoneWalls(worldGroup);
+  if(hunter)ensureSpiderPlayer();else ensurePlayer();
+  document.getElementById('flyCount').textContent=0;document.getElementById('flyTotal').textContent=0;
+  state='netHunt';trialStartPosition((hunter?1:7)*CELL,CELL,hunter?Math.PI/2:-Math.PI/2);
+  document.getElementById('chapter').textContent=hunter?'Ты — паук':'Ты — жучок';
+  document.getElementById('hint').textContent=hunter?'Догони друзей в лабиринте':'Убегай от паука, которым управляет друг';
+  document.getElementById('pushBtn').style.visibility='hidden';startDrone();
+};
 window.__мкИгра = {
   моиДанные() {
-    if (state !== 'play' || !player) return null;
+    if (!['play','netHunt'].includes(state) || !player) return null;
     const u = player.userData;
     return { x:u.x, z:u.z, y:u.y || 0, h:u.heading || 0 };
   },
   создать(и) {
+    if(state==='netHunt'){
+      const g=и.охотник?makeSpider():makeBeetle(и.цвет,false);
+      const tag=мкПодпись(и.имя,и.цвет);tag.position.y=2;g.add(tag);scene.add(g);return g;
+    }
     const g = new THREE.Group();
     const т = new THREE.Mesh(new THREE.SphereGeometry(0.42, 14, 10),
       new THREE.MeshStandardMaterial({ color:и.цвет, emissive:и.цвет, emissiveIntensity:0.6,
