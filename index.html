@@ -36,6 +36,7 @@
     grid-template-columns: repeat(3, 46px); grid-template-rows: repeat(3, 46px); gap: 5px; }
   body.coop #dpad2 { display: grid; }
   body.coop #pushBtn { display: none; }
+  body.coop.secretMaze #pushBtn {display:flex; right:16px; bottom:92px; width:60px; height:60px;}
   body.coop #jumpBtn { width: 66px; height: 66px; font-size: 22px; right: calc(50% + 16px); bottom: 16px; }
   #jumpBtn2 { position: fixed; right: 16px; bottom: 16px; width: 66px; height: 66px; border-radius: 50%; z-index: 6;
     background: radial-gradient(circle at 35% 30%, #ffe27b, #d09a16); box-shadow: 0 0 18px #d09a1699;
@@ -148,7 +149,7 @@
   <link rel="apple-touch-icon-precomposed" sizes="180x180" href="apple-touch-icon.png">
   <meta name="msapplication-TileImage" content="icon-192.png">
   <meta name="msapplication-TileColor" content="#c81414">
-  <script>window.__APP_VER = "864be8e789";</script>
+  <script>window.__APP_VER = "d1bd62a466";</script>
 </head>
 <body>
 <div id="app"></div>
@@ -555,7 +556,7 @@ function artLobbyDetails(){
     for(const y of [.28,6.65]){const m=artMesh(lobbyGroup,artBox,artBrass,x,y,z,2*R-.2,.12,.14);m.rotation.y=rot;}
   }
   for(const dr of lobbyDoors){
-    const side=!!dr.spider,root=new THREE.Group();root.position.set(dr.x,0,dr.z);root.rotation.y=side?-Math.PI/2:0;lobbyGroup.add(root);
+    const side=!!dr.spider || !!dr.secret,root=new THREE.Group();root.position.set(dr.x,0,dr.z);root.rotation.y=dr.secret?Math.PI/2:side?-Math.PI/2:0;lobbyGroup.add(root);
     for(const x of [-1.78,1.78]){artMesh(root,artBox,artBrass,x,2.7,.12,.19,5.6,.3);artMesh(root,artBox,artIvory,x,.2,.12,.4,.28,.48);}
     artMesh(root,artBox,artBrass,0,5.55,.12,3.9,.18,.3);
     const trimMat=new THREE.MeshStandardMaterial({color:dr.open?0x94deaf:0x785264,emissive:dr.open?0x173f2b:0x180d17,emissiveIntensity:.6,roughness:.55});
@@ -815,12 +816,12 @@ function drawExitLabel() {
   g.fillText('🪰 ' + Math.min(flyCollected, flyTotal) + ' / ' + flyTotal, 128, 66);
   exitLabel.userData.tex.needsUpdate = true;
 }
-function makeInsectSign(emoji, name) {
+function makeInsectSign(emoji, name, prefix='только ') {
   const spr = makeTextSprite(); const cv = spr.userData.cv, g = cv.getContext('2d');
   g.clearRect(0, 0, cv.width, cv.height);
   g.fillStyle = 'rgba(0,0,0,0.6)'; g.fillRect(0, 8, 256, 112);
   g.font = '64px sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(emoji, 128, 50);
-  g.font = 'bold 24px sans-serif'; g.fillStyle = '#fff'; g.fillText('только ' + name, 128, 100);
+  g.font = 'bold 24px sans-serif'; g.fillStyle = '#fff'; g.fillText(prefix + name, 128, 100);
   spr.userData.tex.needsUpdate = true; spr.scale.set(4.2, 2.1, 1);
   return spr;
 }
@@ -906,7 +907,7 @@ const keys = {};
 addEventListener('keydown', e => { const k = e.key.toLowerCase(); keys[k] = true;
   if (e.key === ' ') { e.preventDefault(); doJump(1); }
   if (вдвоём && (k === 'q' || k === 'shift')) doJump(2);   // 👥 второй жучок прыгает на Q / Shift
-  if (!вдвоём && k === 'e') doPush(); });
+  if ((!вдвоём || state==='secretMaze') && k === 'e') doPush(); });
 addEventListener('keyup', e => keys[e.key.toLowerCase()] = false);
 let throttle = 0, turn = 0, throttle2 = 0, turn2 = 0;
 function readControls() {
@@ -947,7 +948,7 @@ bindHold('btnL2', () => d2L = true, () => d2L = false);
 bindHold('btnR2', () => d2R = true, () => d2R = false);
 const raycaster = new THREE.Raycaster();
 function tryClickFly(clientX, clientY) {
-  if (state !== 'play' || !player) return;
+  if (!['play','secretMaze','webBoss'].includes(state) || !player || (вдвоём && state!=='play')) return;
   const ndc = new THREE.Vector2((clientX / window.innerWidth) * 2 - 1, -(clientY / window.innerHeight) * 2 + 1);
   raycaster.setFromCamera(ndc, camera);
   const meshes = flies.filter(f => !f.collected).map(f => f.mesh);
@@ -957,13 +958,14 @@ function tryClickFly(clientX, clientY) {
   if (!o) return;
   const f = o.userData.flyRecord;
   if (dist(player.userData.x, player.userData.z, f.mesh.position.x, f.mesh.position.z) > FLY_REACH) { showToast('Подойди ближе к мухе 🪰'); return; }
+  if(state==='secretMaze' && !видитЛи(player.userData.x,player.userData.z,f.mesh.position.x,f.mesh.position.z))return;
   collectFly(f);
 }
 window.addEventListener('pointerdown', e => { if (e.target && e.target.closest && e.target.closest('#pushBtn,#jumpBtn,#jumpBtn2,#dpad,#dpad2,#bagBtn,#inv,#changeBtn,#pickOverlay,#cornerBtns,#achOverlay')) return; tryClickFly(e.clientX, e.clientY); });
 
 // ---- Инвентарь (рюкзак) ----
 const invEl = document.getElementById('inv');
-function keyName(hex) { const k = KEY_COLORS.find(k => k.hex === hex); return k ? k.name : 'ключ'; }
+function keyName(hex) { const k = KEY_COLORS.concat(SECRET_KEYS).find(k => k.hex === hex); return k ? k.name : 'ключ'; }
 function renderInventory() {
   const box = document.getElementById('invItems'); box.innerHTML = '';
   const cols = (player && player.userData.keys) ? [...player.userData.keys] : [];
@@ -976,7 +978,7 @@ function renderInventory() {
   }
   document.getElementById('invHand').textContent = heldKey ? ('В руке: ' + keyName(heldKey) + ' ключ 🔑') : 'В руке: пусто';
 }
-function openInventory() { if (state !== 'play') { showToast('Инвентарь — в лабиринте'); return; } renderInventory(); invEl.style.display = 'flex'; }
+function openInventory() { if (state !== 'play' && state !== 'secretMaze') { showToast('Инвентарь — в лабиринте'); return; } renderInventory(); invEl.style.display = 'flex'; }
 document.getElementById('bagBtn').addEventListener('click', openInventory);
 document.getElementById('invClose').addEventListener('click', () => invEl.style.display = 'none');
 
@@ -1203,7 +1205,7 @@ function renderSplit() {
   renderer.setScissorTest(false); renderer.setViewport(0, 0, w, h);
 }
 function drawFrame() {
-  if (вдвоём && player2 && (state === 'play' || state === 'lobby')) renderSplit();
+  if (вдвоём && player2 && ['play','lobby','secretMaze','webBoss'].includes(state)) renderSplit();
   else { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.render(scene, camera); }
 }
 
@@ -1219,7 +1221,7 @@ function camFor(P, cam, dt) {
   const ph=P.userData.heading,fx=Math.sin(ph),fz=Math.cos(ph);
   const desired=5.2+dangerLevel*2.2,ch=2.7+dangerLevel*2.0;
   let cd=desired;
-  const inMaze=state==='play'||state==='spider';
+  const inMaze=state==='play'||state==='spider'||state==='secretMaze';
   const lensFree=(x,z)=>{for(const [dx,dz] of [[0,0],[.25,0],[-.25,0],[0,.25],[0,-.25]]){const c=cellOf(x+dx,z+dz);if(isBlocked(c.r,c.c))return false;}return true;};
   if(inMaze){cd=.45;for(let t=.45;t<=desired;t+=.18){if(!lensFree(P.userData.x-fx*t,P.userData.z-fz*t))break;cd=t;}}
   const target=new THREE.Vector3(P.userData.x-fx*cd,ch,P.userData.z-fz*cd);
@@ -1251,6 +1253,11 @@ function buildLobby() {
     lobbyDoors.push({ i, x, z, open });
   }
   if (spiderModeUnlocked) {
+    const sx=-R+.7;
+    const vaultDoor=makeDoor(0x574079);vaultDoor.scale.set(.57,.72,.78);vaultDoor.rotation.y=Math.PI/2;
+    vaultDoor.position.set(sx,0,0);lobbyGroup.add(vaultDoor);
+    const plaque=makeInsectSign('🕸','Секретный босс','');plaque.position.set(sx+.5,5.85,0);lobbyGroup.add(plaque);
+    lobbyDoors.push({secret:true,x:sx,z:0,open:true});
     const dx = R - 0.7, dz = 0;
     const frame = new THREE.Mesh(new THREE.BoxGeometry(0.5, 5.4, 3.4), new THREE.MeshStandardMaterial({ color: 0x111018, roughness: .8 })); frame.position.set(dx, 2.7, dz); lobbyGroup.add(frame);
     const slab = new THREE.Mesh(new THREE.BoxGeometry(0.3, 4.7, 2.7), new THREE.MeshStandardMaterial({ color: 0x3a0a0a, emissive: 0x770000, emissiveIntensity: .5 })); slab.position.set(dx - 0.22, 2.5, dz); lobbyGroup.add(slab);
@@ -1260,6 +1267,10 @@ function buildLobby() {
   artLobbyDetails();
 }
 function enterLobby() {
+  if(trial) clearTrialWorld();
+  document.body.classList.remove('secretMaze');
+  document.getElementById('pushBtn').innerHTML='👊<small>ТОЛЧОК</small>';
+  document.getElementById('pushBtn').style.visibility='';
   buildLobby(); showLobby();
   scene.background = DARK_BG; scene.fog = DARK_FOG;
   // z=3, а не 8: низкая камера за спиной (−5.2) иначе выезжает СКВОЗЬ стену лобби (R=12) → чёрный экран
@@ -1271,7 +1282,7 @@ function enterLobby() {
   document.getElementById('chapter').textContent = 'Лобби';
   document.getElementById('keysHud').textContent = '';
   document.getElementById('flyCount').textContent = Math.min(flyCollected, flyTotal);
-  document.getElementById('hint').textContent = 'Лобби: зайди в зелёную дверь. Тёмные закрыты (пройди прошлую главу).';
+  document.getElementById('hint').textContent = spiderModeUnlocked ? 'Секретный босс — у боковой стены напротив двери «За паука».' : 'Лобби: зайди в зелёную дверь. Тёмные закрыты (пройди прошлую главу).';
   state = 'lobby';
 }
 function softResetItems() {
@@ -1438,6 +1449,7 @@ function stepTarget(e, tr, tc) {
 function sanitize(e) { if (!e || !e.userData) return; if (!Number.isFinite(e.userData.x) || !Number.isFinite(e.userData.z)) { const rc = randFloorCell(); const p = cellCenter(rc.r, rc.c); e.userData.x = p.x; e.userData.z = p.z; e.userData.y = 0; e.userData.vy = 0; } }
 
 function doPush() {
+  if(state==='secretMaze'){pressTrialGate();return;}
   if (state !== 'play' || !player) return;
   let best = null, bd = 3.6;
   for (const b of bots) { const d = dist(player.userData.x, player.userData.z, b.userData.x, b.userData.z); if (d < bd) { bd = d; best = b; } }
@@ -1447,12 +1459,18 @@ function doPush() {
   showToast('Толкнул жучка! 👊'); thump(0.2); unlockAch('push');
 }
 function doJump(кто) { const P = (кто === 2 ? player2 : player);
-  if ((state !== 'play' && state !== 'lobby' && state !== 'clearing3d') || !P) return;
+  if ((!['play','lobby','clearing3d','webBoss','secretMaze'].includes(state)) || !P) return;
   if (P.userData.grounded) { P.userData.vy = JUMP_V * ((P === player && selectedTheme === 'goldmantis') ? 1.3 : 1); P.userData.grounded = false; thump(0.12); } }
 function showToast(txt) { const t = document.getElementById('toast'); t.textContent = txt; t.style.opacity = '1'; clearTimeout(showToast._t); showToast._t = setTimeout(() => t.style.opacity = '0', 1300); }
 function dist(ax, az, bx, bz) { return Math.hypot(ax - bx, az - bz); }
 function collectFly(f) {
   if (f.collected) return;
+  if(state==='secretMaze' || state==='webBoss'){
+    f.collected=true; f.mesh.visible=false; flyCollected++; trialFlyHud(); thump(.16);
+    if(state==='webBoss' && flyCollected===flyTotal) finishTrial(true);
+    else if(state==='secretMaze' && flyCollected===flyTotal) showToast('Все мухи собраны! Ищи чёрную дверь.');
+    return;
+  }
   const lk = f.lockedBy;
   if (lk) {
     if (lk.type === 'timer') { if (gameTime >= (lk.openUntil || 0)) { showToast('Заперто! Нажми кнопку и успей за 30 сек ⏱️'); return; } }
@@ -1482,7 +1500,7 @@ function showWin() {
   if (selectedTheme === 'goldmantis') unlockAch('goldbelly'); // 🌟 секрет: глава пройдена за золотого богомола
   if (last && !spiderModeUnlocked) { spiderModeUnlocked = true; saveGame(true); }
   const t = document.getElementById('winTitle'), s = document.getElementById('winSub'), b = document.getElementById('againBtn');
-  if (last) { t.textContent = '🏆 ТЫ ПРОШЁЛ ВСЮ ИГРУ!'; s.innerHTML = 'Три главы позади — ты чемпион! 🕷️<br>В лобби открылась дверь <b>«За паука»</b> 🕷️ — лови жуков!'; b.textContent = 'В ЛОББИ'; }
+  if (last) { t.textContent = '🏆 ТЫ ПРОШЁЛ ВСЮ ИГРУ!'; s.innerHTML = 'Три главы позади — ты чемпион! 🕷️<br>В лобби открылись две двери: <b>«За паука»</b> и <b>«Секретный босс»</b>.'; b.textContent = 'В ЛОББИ'; }
   else { t.textContent = '🏆 ГЛАВА ' + (currentChapter + 1) + ' ПРОЙДЕНА!'; s.innerHTML = 'Ты собрал всех мух и сбежал… но на полянке был паук. 🕸️<br><i>В лобби открылась дверь в Главу ' + (currentChapter + 2) + '!</i>'; b.textContent = 'В ЛОББИ ▶'; }
   document.getElementById('win').style.display = 'flex';
 }
@@ -1491,6 +1509,221 @@ function showWin() {
 //  ЦИКЛ
 // ==========================================================================
 function animateLegs(e, moving, t) { if(e.userData.contactShadow)e.userData.contactShadow.position.y=(.024-e.position.y)/e.scale.y; const legs = e.userData.legs; if (!legs) return; for (let i = 0; i < legs.length; i++) legs[i].rotation.x = Math.sin(t * 9 + i * 1.3) * (moving ? 0.5 : 0.06); }
+// Три секции соединены единственными воротами. Ключ каждой секции лежит по эту сторону её ворот.
+const SECRET_KEYS = [
+  {name:'жёлтый',hex:0xffd43b}, {name:'фиолетовый',hex:0x9a53ff}, {name:'чёрный',hex:0x262330}
+];
+const ARENA_RADIUS = 19;
+let trial = null;
+// Частные меши испытания пересоздаются после поимки. Общие ресурсы остальных глав остаются в кэше.
+function clearTrialWorld() {
+  const shared=new Set([artBox,artSphere,artPlane,artShadowMat,artBrass,artIvory,artBlack,artWhite,wallGeo,wallMat,webGeo,webMat]);
+  const owned=new Set();
+  worldGroup.traverse(o=>{
+    if(o.isInstancedMesh) o.dispose();
+    if(o.geometry && !shared.has(o.geometry)) owned.add(o.geometry);
+    for(const m of [].concat(o.material || [])) if(!shared.has(m)) owned.add(m);
+    if(o.userData.tex) owned.add(o.userData.tex);
+  });
+  owned.forEach(resource=>resource.dispose());
+  worldGroup.clear();clearWorld();spider=null;trial=null;
+}
+function trialPlayers() { return вдвоём && player2 ? [player,player2] : [player]; }
+function nearTrialObject(mesh, radius) {
+  return trialPlayers().some(p=>dist(p.userData.x,p.userData.z,mesh.position.x,mesh.position.z)<radius);
+}
+function placeTrialMesh(mesh,x,y,z) {
+  worldGroup.add(mesh); mesh.position.set(x,y,z); return mesh;
+}
+function trialStartPosition(x,z,heading) {
+  Object.assign(player.userData,{x,z,y:0,vy:0,grounded:true,heading});
+  player.position.set(x,0,z); player.rotation.y=heading; ставимВторого();
+  for (const p of trialPlayers()) p.userData.webSlow=0;
+  updateCamera(1);
+}
+function addTrialFly(x,z) {
+  const mesh=placeTrialMesh(makeFly(),x,0,z);
+  const fly={mesh,collected:false}; mesh.userData.flyRecord=fly; flies.push(fly);
+}
+function trialFlyHud() {
+  document.getElementById('flyTotal').textContent=flyTotal;
+  document.getElementById('flyCount').textContent=flyCollected;
+  if(state==='webBoss') document.getElementById('keysHud').textContent='🕷 Здоровье паука · '+(flyTotal-flyCollected)+' / '+flyTotal;
+}
+function enterSecretMaze() {
+  if (!spiderModeUnlocked) return;
+  if(trial) clearTrialWorld(); else clearWorld();
+  savedChapter=-1; spider=null; heldKey=null; player.userData.keys.clear();
+  if (player.userData.handKey) player.userData.handKey.visible=false;
+  state='secretMaze'; document.body.classList.add('secretMaze'); showMazeWorld(); scene.background=DARK_BG;scene.fog=DARK_FOG;moon.intensity=1.6;
+  trial={thunder:6, flash:0, gates:[], age:0};
+  const rooms=SECRET_KEYS.map(()=>genMaze(3,3).grid);
+  MAZE=rooms[0].map((_,r)=>rooms.map(room=>room[r]).join(''));
+  // На стыках убираем также левую стену следующей секции, а за последней открываем нишу выхода.
+  const portalRow=[...MAZE[3]];
+  for(const col of [6,7,13,14,20]) portalRow[col]='.';
+  MAZE[3]=portalRow.join(''); ROWS=MAZE.length; COLS=MAZE[0].length; artStoneWalls(worldGroup);
+  SECRET_KEYS.forEach((color,i)=>{
+    const offset=i*7;
+    const km=placeTrialMesh(makeKey(color.hex),(offset+1)*CELL,1,5*CELL);
+    km.scale.setScalar(1.65);
+    keys2.push({color:color.hex,name:color.name,mesh:km,collected:false});
+    const col=offset+6;
+    const door=placeTrialMesh(makeDoor(color.hex),(col-.5)*CELL,0,3*CELL);
+    door.rotation.y=Math.PI/2;
+    const pad=placeTrialMesh(makeButton(),(col-1)*CELL,0,3*CELL);
+    const gate={mesh:door,pad,color:color.hex,name:color.name,open:false};
+    doorMap.set(3*COLS+col,gate);trial.gates.push(gate);
+    addTrialFly((offset+3)*CELL,CELL);addTrialFly((offset+5)*CELL,5*CELL);
+  });
+  exitPos.set(20*CELL,0,3*CELL);
+  const sign=makeInsectSign('🕸','На паутину','');placeTrialMesh(sign,exitPos.x,3.8,exitPos.z);
+  flyCollected=0;flyTotal=flies.length;trialFlyHud();
+  document.getElementById('keysHud').textContent='🔑 0 / 3';
+  document.getElementById('chapter').textContent='Секретный лабиринт';
+  document.getElementById('hint').textContent='Собери мух и ключи. У каждой двери встань у кнопки и нажми ✋ или E.';
+  document.getElementById('pushBtn').innerHTML='✋<small>НАЖАТЬ</small>';
+  document.getElementById('timerHud').style.display='none';
+  trialStartPosition(CELL,CELL,0); startDrone();
+}
+function pressTrialGate() {
+  const gate=trial.gates.find(d=>!d.open && nearTrialObject(d.pad,2.8));
+  if(!gate){showToast('Подойди к кнопке перед дверью');return;}
+  if(!player.userData.keys.has(gate.color)){showToast('Нужен '+gate.name+' ключ');return;}
+  gate.open=true;gate.pad.children[1].position.y=.37;thump(.18);
+  showToast('🔓 Дверь открыта');
+}
+function trialThunder() {
+  trial.flash=.48;
+  if(!actx)return;
+  const duration=1.5,buf=actx.createBuffer(1,Math.floor(actx.sampleRate*duration),actx.sampleRate);
+  const samples=buf.getChannelData(0);
+  for(let i=0;i<samples.length;i++) samples[i]=Math.random()*2-1;
+  const noise=actx.createBufferSource(),filter=actx.createBiquadFilter(),gain=actx.createGain();
+  noise.buffer=buf;filter.type='lowpass';filter.frequency.value=380;
+  const t=actx.currentTime+.23;gain.gain.setValueAtTime(.001,t);gain.gain.exponentialRampToValueAtTime(.46,t+.13);
+  gain.gain.exponentialRampToValueAtTime(.001,t+duration);
+  noise.connect(filter);filter.connect(gain);gain.connect(actx.destination);noise.start(t);
+}
+function tickSecretMaze(dt) {
+  readControls();movePlayer(dt,isFree);trial.age+=dt;
+  if((trial.thunder-=dt)<=0){trialThunder();trial.thunder=10+Math.random()*7;}
+  trial.flash=Math.max(0,trial.flash-dt);moon.intensity=1.6+trial.flash*5;
+  for(const k of keys2) {
+    if(k.collected)continue;
+    k.mesh.rotation.y+=dt*1.6;k.mesh.position.y=1.1+Math.sin(trial.age*2)*.1;
+    if(!nearTrialObject(k.mesh,2))continue;
+    k.collected=true;k.mesh.visible=false;player.userData.keys.add(k.color);
+    document.getElementById('keysHud').textContent='🔑 '+player.userData.keys.size+' / 3';
+    showToast('🔑 '+k.name+' ключ');thump(.12);
+  }
+  for(const g of trial.gates) if(g.open) g.mesh.position.y=Math.min(WALL_H+.4,g.mesh.position.y+dt*8);
+  for(const f of flies) if(!f.collected && nearTrialObject(f.mesh,1.8)) collectFly(f);
+  if(trial.gates.every(d=>d.open) && trialPlayers().some(p=>dist(p.userData.x,p.userData.z,exitPos.x,exitPos.z)<2.3)){
+    if(flyCollected===flyTotal){enterWebArena();return;}
+    document.getElementById('hint').textContent='Для перехода на паутину собери остальных мух.';
+  }
+  updateCamera(dt);
+}
+function enterWebArena() {
+  clearTrialWorld();document.body.classList.remove('secretMaze');showMazeWorld();mazeFloor.visible=false;state='webBoss';moon.intensity=1.85;
+  scene.background=new THREE.Color(0x151020);scene.fog=new THREE.FogExp2(0x20152e,.019);
+  const silk=new THREE.MeshStandardMaterial({color:0xc9bcd7,emissive:0x504268,roughness:.58});
+  const floor=placeTrialMesh(new THREE.Mesh(new THREE.CircleGeometry(ARENA_RADIUS,48),
+    new THREE.MeshStandardMaterial({color:0x3a304e,roughness:.8,transparent:true,opacity:.82})),0,-.09,0);
+  floor.rotation.x=-Math.PI/2;
+  for(let i=0;i<20;i++){
+    const a=i*Math.PI/10;
+    artStrip(worldGroup,new THREE.Vector3(0,-.02,0),new THREE.Vector3(Math.cos(a)*ARENA_RADIUS,-.02,Math.sin(a)*ARENA_RADIUS),.055,silk);
+    if(i%2===0) artStrip(worldGroup,new THREE.Vector3(Math.cos(a)*ARENA_RADIUS,0,Math.sin(a)*ARENA_RADIUS),
+      new THREE.Vector3(Math.cos(a)*27,6,Math.sin(a)*27),.085,silk);
+  }
+  for(let r=2;r<=ARENA_RADIUS;r+=2.75){
+    const ring=placeTrialMesh(new THREE.Mesh(new THREE.TorusGeometry(r,.07,6,20),silk),0,0,0);
+    ring.rotation.x=Math.PI/2;
+  }
+  spider=placeTrialMesh(makeSpider(),0,0,9);spider.scale.setScalar(2.25);
+  flyTotal=8;flyCollected=0;
+  for(let i=0;i<flyTotal;i++){
+    const angle=Math.PI*2*i/flyTotal, r=i%2?15:10.5;
+    addTrialFly(Math.cos(angle)*r,Math.sin(angle)*r);
+  }
+  trial={age:0, nextLeap:4.6, leap:0, nextWeb:2.8,waves:[],shots:[],grace:1.4};
+  trialFlyHud();document.getElementById('chapter').textContent='Секретный босс · Паутина';
+  document.getElementById('hint').textContent='Собирай мух на бегу. Перепрыгивай волну и уворачивайся от паутин.';
+  document.getElementById('pushBtn').style.visibility='hidden';
+  trialStartPosition(0,-9,0);thump(.3);
+}
+function launchBossWeb(target) {
+  const mesh=placeTrialMesh(new THREE.Mesh(new THREE.PlaneGeometry(2.5,2.5),webMat),spider.position.x,1,spider.position.z);
+  const dx=target.x-mesh.position.x,dz=target.z-mesh.position.z,length=Math.hypot(dx,dz)||1;
+  mesh.rotation.y=Math.atan2(dx,dz);
+  trial.shots.push({mesh,vx:dx/length*10,vz:dz/length*10,life:3.6});
+}
+function landBoss() {
+  const mesh=placeTrialMesh(new THREE.Mesh(new THREE.TorusGeometry(1,.055,6,64),
+    new THREE.MeshBasicMaterial({color:0xecc3ff})),spider.position.x,.16,spider.position.z);
+  mesh.rotation.x=Math.PI/2;
+  trial.waves.push({mesh,radius:1,passed:new Set()});thump(.4);
+}
+function tickBossHazards(dt,bugs) {
+  for(const wave of trial.waves){
+    wave.radius+=dt*8.5;wave.mesh.scale.setScalar(wave.radius);
+    for(const p of bugs){
+      const u=p.userData,dx=u.x-wave.mesh.position.x,dz=u.z-wave.mesh.position.z,d=Math.hypot(dx,dz);
+      if(d>wave.radius+.5 || wave.passed.has(p))continue;
+      wave.passed.add(p);
+      if(u.y>.6)continue;
+      let x=u.x+dx/(d||1)*3.4,z=u.z+dz/(d||1)*3.4;
+      const limit=Math.min(1,(ARENA_RADIUS-1)/(Math.hypot(x,z)||1));
+      u.x=x*limit;u.z=z*limit;thump(.13);
+    }
+    if(wave.radius>ARENA_RADIUS*2){wave.mesh.removeFromParent();wave.mesh.geometry.dispose();wave.mesh.material.dispose();}
+  }
+  trial.waves=trial.waves.filter(w=>w.mesh.parent);
+  for(const shot of trial.shots){
+    const m=shot.mesh;m.position.x+=shot.vx*dt;m.position.z+=shot.vz*dt;shot.life-=dt;
+    const hit=bugs.find(p=>p.userData.y<1.1 && dist(p.userData.x,p.userData.z,m.position.x,m.position.z)<1.25);
+    if(hit){hit.userData.webSlow=1.15;showToast('Липкая паутина!');}
+    if(hit || shot.life<=0){m.removeFromParent();m.geometry.dispose();}
+  }
+  trial.shots=trial.shots.filter(s=>s.mesh.parent);
+}
+function finishTrial(win) {
+  state=win?'secretWin':'secretCaught';stopDrone();scareTimer=0;moon.intensity=1.6;
+  if(!win){triggerScare(2);return;}
+  spider.visible=false;
+  document.getElementById('winTitle').textContent='🕸 Секретный босс побеждён!';
+  document.getElementById('winSub').textContent='Ты собрал всех мух на гигантской паутине.';
+  document.getElementById('againBtn').textContent='В ЛОББИ';document.getElementById('win').style.display='flex';
+}
+function tickWebBoss(dt) {
+  trial.age+=dt;trial.grace=Math.max(0,trial.grace-dt);readControls();
+  const bugs=trialPlayers(),canStand=(x,z)=>Math.hypot(x,z)<ARENA_RADIUS-.8;
+  bugs.forEach((p,i)=>{
+    p.userData.webSlow=Math.max(0,(p.userData.webSlow||0)-dt);
+    moveBug(p,(i?throttle2:throttle)*(p.userData.webSlow ? .55:1),i?turn2:turn,dt,canStand);
+  });
+  const s=spider.position;
+  const distanceTo=p=>dist(p.userData.x,p.userData.z,s.x,s.z);
+  const target=bugs.reduce((a,b)=>distanceTo(a)<distanceTo(b)?a:b).userData;
+  const dx=target.x-s.x,dz=target.z-s.z,d=Math.hypot(dx,dz)||1;
+  spider.rotation.y=Math.atan2(dx,dz);animateLegs(spider,true,trial.age*1.4);
+  if(trial.leap>0){
+    trial.leap=Math.max(0,trial.leap-dt);s.y=Math.sin(Math.PI*trial.leap/.95)*3.8;
+    if(!trial.leap)landBoss();
+  } else if((trial.nextLeap-=dt)<=0){
+    trial.leap=.95;trial.nextLeap=5.7;showToast('Паук прыгает!');thump(.15);
+  } else if(trial.grace===0) {
+    const step=Math.min(d,(3.8+flyCollected*.14)*dt);s.x+=dx/d*step;s.z+=dz/d*step;
+  }
+  if((trial.nextWeb-=dt)<=0){launchBossWeb(target);trial.nextWeb=3.9;}
+  tickBossHazards(dt,bugs);
+  if(trial.grace===0 && s.y<1.8 && bugs.some(p=>distanceTo(p)<2)){finishTrial(false);return;}
+  for(const f of flies) if(!f.collected && nearTrialObject(f.mesh,1.8)){collectFly(f);if(state!=='webBoss')return;}
+  updateCamera(dt);
+}
+
 let artPaused=false;
 const clock = new THREE.Clock();
 function tick() {
@@ -1623,8 +1856,15 @@ function tick() {
     dangerLevel = 0;
     readControls();
     movePlayer(dt, lobbyCanStand);
-    for (const dr of lobbyDoors) { const dd = dist(player.userData.x, player.userData.z, dr.x, dr.z); if (dd < 2.4) { if (dr.spider) { buildSpiderMode(); break; } else if (dr.open) { enterChapterFromLobby(dr.i); break; } else showToast('🔒 Заперто! Пройди прошлую главу'); } }
+    for (const dr of lobbyDoors) { const dd = dist(player.userData.x, player.userData.z, dr.x, dr.z); if (dd < 2.4) { if(dr.secret){enterSecretMaze();break;} if (dr.spider) { buildSpiderMode(); break; } else if (dr.open) { enterChapterFromLobby(dr.i); break; } else showToast('🔒 Заперто! Пройди прошлую главу'); } }
     updateCamera(dt);
+  }
+  else if(state==='secretMaze') tickSecretMaze(dt);
+  else if(state==='webBoss') tickWebBoss(dt);
+  else if(state==='secretCaught'){
+    scareTimer+=dt;
+    if(scareTimer>=1.45){document.getElementById('scare').style.display='none';
+      document.getElementById('pushBtn').style.visibility='';enterSecretMaze();}
   }
   else if (state === 'scare') {
     scareTimer += dt;
@@ -1849,15 +2089,20 @@ function toggleFullscreen() { if (document.fullscreenElement) { const ex = docum
 document.getElementById('fsBtn').addEventListener('click', toggleFullscreen);
 document.addEventListener('fullscreenchange', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
 function changeInsect() {
+  const secondTrialPlayer=trial && player2 ? {...player2.userData} : null;
   const s = player ? { x: player.userData.x, z: player.userData.z, heading: player.userData.heading, y: player.userData.y || 0, vy: player.userData.vy || 0, grounded: player.userData.grounded, keys: player.userData.keys, hasPlank: player.userData.hasPlank } : null;
   ensurePlayer();
+  if(secondTrialPlayer && player2){
+    const {x,y,z,vy,heading,grounded,webSlow}=secondTrialPlayer;
+    Object.assign(player2.userData,{x,y,z,vy,heading,grounded,webSlow});player2.position.set(x,y,z);
+  }
   if (s) { player.userData.x = s.x; player.userData.z = s.z; player.userData.heading = s.heading; player.userData.y = s.y; player.userData.vy = s.vy; player.userData.grounded = s.grounded; if (s.keys) player.userData.keys = s.keys; player.userData.hasPlank = s.hasPlank; player.position.set(s.x, s.y, s.z); player.rotation.y = s.heading; }
 }
 document.getElementById('changeBtn').addEventListener('click', () => { buildSwatches(document.getElementById('pickGrid'), changeInsect); document.getElementById('pickOverlay').style.display = 'flex'; });
 document.getElementById('pickClose').addEventListener('click', () => document.getElementById('pickOverlay').style.display = 'none');
 document.getElementById('startBtn2').addEventListener('click', () => { вдвоём = true; document.getElementById('startBtn').click(); });
-document.getElementById('startBtn').addEventListener('click', () => { initAudio(); if (actx && actx.state === 'suspended') actx.resume(); goFullscreen(); document.getElementById('startScreen').style.display = 'none'; document.getElementById('changeBtn').style.display = 'flex'; unlockedChapters = 1; savedChapter = -1; currentChapter = 0; ensurePlayer(); enterLobby(); });
-document.getElementById('againBtn').addEventListener('click', () => { document.getElementById('win').style.display = 'none'; unlockedChapters = Math.min(CHAPTERS.length, Math.max(unlockedChapters, currentChapter + 2)); savedChapter = -1; saveGame(true); enterLobby(); });
+document.getElementById('startBtn').addEventListener('click', () => { initAudio(); if (actx && actx.state === 'suspended') actx.resume(); goFullscreen(); document.getElementById('startScreen').style.display = 'none'; document.getElementById('changeBtn').style.display = 'flex'; savedChapter = -1; currentChapter = 0; ensurePlayer(); enterLobby(); });
+document.getElementById('againBtn').addEventListener('click', () => { document.getElementById('win').style.display = 'none'; if(state==='secretWin'){enterLobby();return;} unlockedChapters = Math.min(CHAPTERS.length, Math.max(unlockedChapters, currentChapter + 2)); savedChapter = -1; saveGame(true); enterLobby(); });
 addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
 </script>
 <!-- 🪐 ПАНЕЛЬ ПЛАНЕТЫ ИГР (заказ Марка 12.09.2026): кнопка «в лобби» и приближение экрана.
