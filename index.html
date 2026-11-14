@@ -149,7 +149,7 @@
   <link rel="apple-touch-icon-precomposed" sizes="180x180" href="apple-touch-icon.png">
   <meta name="msapplication-TileImage" content="icon-192.png">
   <meta name="msapplication-TileColor" content="#c81414">
-  <script>window.__APP_VER = "d1bd62a466";</script>
+  <script>window.__APP_VER = "bb364275d2";</script>
 </head>
 <body>
 <div id="app"></div>
@@ -844,6 +844,61 @@ function scream(level) {
   for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * (1 - i / d.length);
   const n = actx.createBufferSource(); n.buffer = buf; const ng = actx.createGain(); ng.gain.value = 0.2 + level * 0.1; n.connect(ng); ng.connect(actx.destination); n.start();
 }
+// Четыре такта, запечённые в один буфер: ритм не зависит от частоты кадров.
+let battleScore=null, battleLoop=null;
+function makeBattleScore(){
+  const rate=22050, beat=.44, step=beat/4;
+  const buffer=actx.createBuffer(1,Math.round(16*beat*rate),rate), samples=buffer.getChannelData(0);
+  const roots=[38,38,34,36], melody=[12,0,7,10,12,15,14,7];
+  const hz=note=>440*Math.pow(2,(note-69)/12);
+  function strike(at,duration,sound){
+    const start=Math.round(at*rate), count=Math.floor(duration*rate);
+    for(let i=0;i<count;i++){
+      const t=i/rate, env=Math.min(1,t/.006)*Math.min(1,(count-i)/(.015*rate));
+      samples[(start+i)%samples.length]+=env*sound(t);
+    }
+  }
+  for(let i=0;i<64;i++){
+    const at=i*step, root=roots[Math.floor(i/16)], n=i%16;
+    if([0,6,8,14].includes(n))
+      strike(at,.19,t=>.26*Math.exp(-19*t)*Math.sin(2*Math.PI*(47*t+1.8*(1-Math.exp(-38*t)))));
+    if(n===4 || n===12)
+      strike(at,.15,t=>(Math.random()-.5)*.22*Math.exp(-23*t)+.11*Math.exp(-38*t)*Math.sin(2*Math.PI*165*t));
+    if(i%2===0){
+      strike(at,.052,t=>(Math.random()-.5)*.1*Math.exp(-68*t));
+      const f=hz(root+([0,7,0,12][(i/2)%4]));
+      strike(at,step*1.7,t=>.14*Math.exp(-10*t)*(Math.sin(2*Math.PI*f*t)+.22*Math.sin(6*Math.PI*f*t)));
+    }
+    if([0,3,6,10].includes(n)){
+      const f=hz(root+12+melody[(Math.floor(i/16)*2+[0,3,6,10].indexOf(n))%melody.length]);
+      strike(at,step*2.6,t=>.10*Math.exp(-9*t)*(Math.sin(2*Math.PI*f*t)+.38*Math.sin(4*Math.PI*f*t)));
+    }
+  }
+  return buffer;
+}
+function startBattleMusic(){
+  if(!actx || battleLoop)return;
+  battleScore=battleScore || makeBattleScore();
+  const source=actx.createBufferSource();source.buffer=battleScore;source.loop=true;
+  source.connect(actx.destination);source.onended=()=>source.disconnect();
+  source.start();battleLoop=source;
+}
+function stopBattleMusic(){
+  if(battleLoop){battleLoop.stop();battleLoop=null;}
+}
+function burstSound(){
+  if(!actx)return;
+  thump(.36);
+  const duration=.72,buf=actx.createBuffer(1,Math.ceil(duration*actx.sampleRate),actx.sampleRate);
+  const data=buf.getChannelData(0);let rumble=0;
+  for(let i=0;i<data.length;i++){
+    rumble=.86*rumble+.14*(Math.random()*2-1);
+    const t=i/actx.sampleRate; data[i]=rumble*Math.min(1,t/.012)*Math.exp(-6*t);
+  }
+  const source=actx.createBufferSource();source.buffer=buf;
+  source.connect(actx.destination);source.onended=()=>source.disconnect();source.start();
+}
+
 function triggerScare(level) {
   const s = document.getElementById('scare');
   s.className = 'screen lvl' + level;
@@ -1205,7 +1260,7 @@ function renderSplit() {
   renderer.setScissorTest(false); renderer.setViewport(0, 0, w, h);
 }
 function drawFrame() {
-  if (вдвоём && player2 && ['play','lobby','secretMaze','webBoss'].includes(state)) renderSplit();
+  if (вдвоём && player2 && ['play','lobby','secretMaze','webBoss','webExit'].includes(state)) renderSplit();
   else { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.render(scene, camera); }
 }
 
@@ -1517,6 +1572,7 @@ const ARENA_RADIUS = 19;
 let trial = null;
 // Частные меши испытания пересоздаются после поимки. Общие ресурсы остальных глав остаются в кэше.
 function clearTrialWorld() {
+  stopBattleMusic();
   const shared=new Set([artBox,artSphere,artPlane,artShadowMat,artBrass,artIvory,artBlack,artWhite,wallGeo,wallMat,webGeo,webMat]);
   const owned=new Set();
   worldGroup.traverse(o=>{
@@ -1538,7 +1594,7 @@ function placeTrialMesh(mesh,x,y,z) {
 function trialStartPosition(x,z,heading) {
   Object.assign(player.userData,{x,z,y:0,vy:0,grounded:true,heading});
   player.position.set(x,0,z); player.rotation.y=heading; ставимВторого();
-  for (const p of trialPlayers()) p.userData.webSlow=0;
+  for (const p of trialPlayers()){p.userData.webSlow=0;p.userData.approachedExit=false;}
   updateCamera(1);
 }
 function addTrialFly(x,z) {
@@ -1652,7 +1708,7 @@ function enterWebArena() {
   trialFlyHud();document.getElementById('chapter').textContent='Секретный босс · Паутина';
   document.getElementById('hint').textContent='Собирай мух на бегу. Перепрыгивай волну и уворачивайся от паутин.';
   document.getElementById('pushBtn').style.visibility='hidden';
-  trialStartPosition(0,-9,0);thump(.3);
+  trialStartPosition(0,-9,0);stopDrone();startBattleMusic();thump(.3);
 }
 function launchBossWeb(target) {
   const mesh=placeTrialMesh(new THREE.Mesh(new THREE.PlaneGeometry(2.5,2.5),webMat),spider.position.x,1,spider.position.z);
@@ -1689,13 +1745,91 @@ function tickBossHazards(dt,bugs) {
   }
   trial.shots=trial.shots.filter(s=>s.mesh.parent);
 }
+function beginWebExit(){
+  state='webExit';
+  for(const hazard of [...trial.shots,...trial.waves]) hazard.mesh.visible=false;
+  spider.visible=false;burstSound();
+  const centre=spider.position.clone();centre.y+=1.55;
+  const count=100, points=new Float32Array(count*3), speeds=[], colors=[];
+  const palette=[0xffdd86,0xff9154,0xf7d3ff,0xc893ff];
+  for(let i=0;i<count;i++){
+    const y=Math.random()*2-1, a=Math.random()*Math.PI*2, side=Math.sqrt(1-y*y), speed=2.8+Math.random()*7;
+    speeds.push(new THREE.Vector3(side*Math.cos(a)*speed,y*speed+2.4,side*Math.sin(a)*speed));
+    new THREE.Color(palette[i%palette.length]).toArray(colors,3*i);
+  }
+  const geo=new THREE.BufferGeometry();geo.setAttribute('position',new THREE.BufferAttribute(points,3));
+  geo.setAttribute('color',new THREE.Float32BufferAttribute(colors,3));
+  const sparks=placeTrialMesh(new THREE.Points(geo,new THREE.PointsMaterial({size:.24,vertexColors:true,
+    transparent:true,depthWrite:false,blending:THREE.AdditiveBlending})),centre.x,centre.y,centre.z);
+  sparks.frustumCulled=false;
+  const flash=placeTrialMesh(new THREE.Mesh(new THREE.SphereGeometry(1,18,12),
+    new THREE.MeshBasicMaterial({color:0xffdfad,transparent:true,depthWrite:false})),centre.x,centre.y,centre.z);
+  const portal=placeTrialMesh(new THREE.Group(),0,1.9,0);
+  function layer(geometry,color,opacity){
+    const mat=new THREE.MeshBasicMaterial({color,transparent:true,opacity,side:THREE.DoubleSide,depthWrite:false});
+    const mesh=new THREE.Mesh(geometry,mat);portal.add(mesh);return mesh;
+  }
+  layer(new THREE.CircleGeometry(1.62,48),0x46308a,.9).position.z=-.06;
+  layer(new THREE.TorusGeometry(1.66,.13,8,64),0xbbaaff,1);
+  const swirl=new THREE.Group();portal.add(swirl);
+  for(let i=0;i<3;i++){
+    const path=[];
+    for(let j=0;j<=25;j++){
+      const u=j/25, a=i*2*Math.PI/3+u*2.9, r=.13+1.34*u;
+      path.push(new THREE.Vector3(r*Math.cos(a),r*Math.sin(a),.05));
+    }
+    swirl.add(layer(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(path),25,.048,5,false),0x77ecff,.94));
+  }
+  portal.visible=false;
+  trial.exit={time:0,sparks,speeds,flash,portal,swirl,centre,ready:false};
+  document.getElementById('keysHud').textContent='🕸 Паук побеждён!';
+  document.getElementById('hint').textContent='Паутина дрожит…';
+}
+function tickWebExit(dt){
+  const e=trial.exit;e.time+=dt;
+  const t=e.time, p=e.sparks.geometry.attributes.position;
+  if(e.sparks.visible){
+    for(let i=0;i<p.count;i++){
+      const v=e.speeds[i];p.setXYZ(i,v.x*t,v.y*t-2.4*t*t,v.z*t);
+    }
+    p.needsUpdate=true;e.sparks.material.opacity=Math.max(0,1-t/1.5);
+    e.sparks.visible=t<1.5;
+    e.flash.scale.setScalar(.55+3.4*Math.min(t,.5));
+    e.flash.material.opacity=Math.max(0,1-t/.48);e.flash.visible=t<.48;
+  }
+  const portal=e.portal;
+  portal.visible=t>=.65;portal.scale.setScalar(Math.min(1,Math.max(.01,(t-.65)*1.8)));
+  e.swirl.rotation.z=-1.8*t;
+  if(t<2.15){
+    const reveal=THREE.MathUtils.smoothstep(t,.60,1.95);
+    const focus=e.centre.clone().lerp(portal.position,reveal);
+    for(const cam of (вдвоём?[camera,camera2]:[camera])){
+      cam.position.copy(focus);cam.position.y+=2.3;cam.position.z+=8.2;cam.lookAt(focus);
+    }
+    return;
+  }
+  if(!e.ready){
+    e.ready=true;
+    for(const bug of trialPlayers()){
+      const u=bug.userData;u.heading=Math.atan2(portal.position.x-u.x,portal.position.z-u.z);
+    }
+    document.getElementById('hint').textContent='Войди в светящийся портал в центре паутины, чтобы вернуться в лобби.';
+  }
+  readControls();movePlayer(dt,(x,z)=>Math.hypot(x,z)<ARENA_RADIUS-.8);
+  portal.rotation.y=Math.atan2(player.userData.x-portal.position.x,player.userData.z-portal.position.z);
+  updateCamera(dt);
+  // В парном режиме второй жучок мог уже стоять в центре в момент победы.
+  for(const bug of trialPlayers()){
+    const u=bug.userData;
+    if(dist(u.x,u.z,portal.position.x,portal.position.z)>1.45)u.approachedExit=true;
+    else if(u.approachedExit){enterLobby();showToast('🕸 Секретный босс побеждён!');return;}
+  }
+}
+
 function finishTrial(win) {
-  state=win?'secretWin':'secretCaught';stopDrone();scareTimer=0;moon.intensity=1.6;
-  if(!win){triggerScare(2);return;}
-  spider.visible=false;
-  document.getElementById('winTitle').textContent='🕸 Секретный босс побеждён!';
-  document.getElementById('winSub').textContent='Ты собрал всех мух на гигантской паутине.';
-  document.getElementById('againBtn').textContent='В ЛОББИ';document.getElementById('win').style.display='flex';
+  stopBattleMusic();stopDrone();scareTimer=0;moon.intensity=1.6;
+  if(win){beginWebExit();return;}
+  state='secretCaught';triggerScare(2);
 }
 function tickWebBoss(dt) {
   trial.age+=dt;trial.grace=Math.max(0,trial.grace-dt);readControls();
@@ -1861,6 +1995,7 @@ function tick() {
   }
   else if(state==='secretMaze') tickSecretMaze(dt);
   else if(state==='webBoss') tickWebBoss(dt);
+  else if(state==='webExit') tickWebExit(dt);
   else if(state==='secretCaught'){
     scareTimer+=dt;
     if(scareTimer>=1.45){document.getElementById('scare').style.display='none';
@@ -2102,7 +2237,7 @@ document.getElementById('changeBtn').addEventListener('click', () => { buildSwat
 document.getElementById('pickClose').addEventListener('click', () => document.getElementById('pickOverlay').style.display = 'none');
 document.getElementById('startBtn2').addEventListener('click', () => { вдвоём = true; document.getElementById('startBtn').click(); });
 document.getElementById('startBtn').addEventListener('click', () => { initAudio(); if (actx && actx.state === 'suspended') actx.resume(); goFullscreen(); document.getElementById('startScreen').style.display = 'none'; document.getElementById('changeBtn').style.display = 'flex'; savedChapter = -1; currentChapter = 0; ensurePlayer(); enterLobby(); });
-document.getElementById('againBtn').addEventListener('click', () => { document.getElementById('win').style.display = 'none'; if(state==='secretWin'){enterLobby();return;} unlockedChapters = Math.min(CHAPTERS.length, Math.max(unlockedChapters, currentChapter + 2)); savedChapter = -1; saveGame(true); enterLobby(); });
+document.getElementById('againBtn').addEventListener('click', () => { document.getElementById('win').style.display = 'none'; unlockedChapters = Math.min(CHAPTERS.length, Math.max(unlockedChapters, currentChapter + 2)); savedChapter = -1; saveGame(true); enterLobby(); });
 addEventListener('resize', () => { camera.aspect = window.innerWidth / window.innerHeight; camera.updateProjectionMatrix(); renderer.setSize(window.innerWidth, window.innerHeight); });
 </script>
 <!-- 🪐 ПАНЕЛЬ ПЛАНЕТЫ ИГР (заказ Марка 12.09.2026): кнопка «в лобби» и приближение экрана.
