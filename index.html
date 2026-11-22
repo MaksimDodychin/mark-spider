@@ -149,7 +149,7 @@
   <link rel="apple-touch-icon-precomposed" sizes="180x180" href="apple-touch-icon.png">
   <meta name="msapplication-TileImage" content="icon-192.png">
   <meta name="msapplication-TileColor" content="#c81414">
-  <script>window.__APP_VER = "334a2b9f0b";</script>
+  <script>window.__APP_VER = "b60bf725d6";</script>
 </head>
 <body>
 <div id="app"></div>
@@ -621,6 +621,12 @@ function jointedLeg(mat, side, len, droop) {
   artMesh(g,artSphere,mat,side*(len*.84+.05),-len*.48,0,.07,.035,.11);
   return g;
 }
+function addGroundContact(root,r=.8,flat=true){
+ if(root.userData.contactShadow)return;const c=document.createElement('canvas');c.width=c.height=64;const ctx=c.getContext('2d'),grad=ctx.createRadialGradient(32,32,3,32,32,31);grad.addColorStop(0,'rgba(8,13,23,.55)');grad.addColorStop(.5,'rgba(8,13,23,.3)');grad.addColorStop(1,'rgba(8,13,23,0)');ctx.fillStyle=grad;ctx.fillRect(0,0,64,64);
+ const tex=new THREE.CanvasTexture(c),mesh=new THREE.Mesh(new THREE.PlaneGeometry(r*2,r*2),new THREE.MeshBasicMaterial({map:tex,transparent:true,depthWrite:false,opacity:.8,polygonOffset:true,polygonOffsetFactor:-1}));mesh.name='Мягкая тень героя';mesh.rotation.x=-Math.PI/2;mesh.position.y=.025;root.add(mesh);root.userData.contactShadow=mesh;
+ mesh.onBeforeRender=()=>{const height=flat?Math.max(0,root.position.y):root.userData.shadowLift||0;mesh.position.y=.025-height;mesh.material.opacity=.8/(1+height*.2);mesh.scale.setScalar(1+Math.min(height,8)*.035);mesh.updateMatrixWorld(true);};
+}
+
 function makeBeetle(bodyColor, isFirefly, theme) {
   const grp = new THREE.Group();
   const shell = new THREE.MeshStandardMaterial({ color: bodyColor, roughness: theme === 'stag' ? 0.3 : 0.4, metalness: theme === 'stag' ? 0.7 : 0.35 });
@@ -694,7 +700,7 @@ function makeBeetle(bodyColor, isFirefly, theme) {
     glow.scale.set(1, 0.8, 1.1); glow.position.set(0, 0.16, -0.7); grp.add(glow); grp.userData.glowMesh = glow;
     const light = new THREE.PointLight(0xffd24d, 2.8, 30, 1.6); light.position.set(0, 0.4, -0.4); grp.add(light); grp.userData.light = light;
   }
-  grp.userData.legs = legs; artInsect(grp,theme,bodyColor,abd); grp.userData.artTheme=theme||"beetle"; grp.scale.set(1.15, 1.15, 1.15);
+  grp.userData.legs = legs; artInsect(grp,theme,bodyColor,abd); grp.userData.artTheme=theme||"beetle"; grp.scale.set(1.15, 1.15, 1.15);addGroundContact(grp,1.05);
   return grp;
 }
 function makeSpider() {
