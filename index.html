@@ -162,7 +162,7 @@ body #toast {
   <link rel="apple-touch-icon-precomposed" sizes="180x180" href="apple-touch-icon.png">
   <meta name="msapplication-TileImage" content="icon-192.png">
   <meta name="msapplication-TileColor" content="#c81414">
-  <script>window.__APP_VER = "837c6c2aee";</script>
+  <script>window.__APP_VER = "65da1635cd";</script>
 </head>
 <body>
 <div id="app"></div>
@@ -1636,19 +1636,36 @@ function makeGoldMantis() {
   const glow = new THREE.Mesh(new THREE.SphereGeometry(0.3, 12, 12), new THREE.MeshStandardMaterial({ color: 0x2b2410, emissive: 0xffcf33, emissiveIntensity: 1.4 })); glow.position.set(0, 0.9, -0.9); g.add(glow); g.userData.glowMesh = glow;
   return g;
 }
+// Удалённые модели больше не занимают видеопамять. Общие ресурсы живой сцены сохраняем.
+function disposeTransientObjects(objects){
+  const geometries=new Set(),materials=new Set(),textures=new Set();
+  const visit=(root,add)=>root.traverse(o=>{
+    if(add&&o.isInstancedMesh&&o.dispose)o.dispose();
+    if(o.geometry) geometries[add?'add':'delete'](o.geometry);
+    for(const m of (Array.isArray(o.material)?o.material:[o.material])) if(m){
+      materials[add?'add':'delete'](m);
+      for(const value of Object.values(m)) if(value&&value.isTexture) textures[add?'add':'delete'](value);
+    }
+  });
+  for(const root of objects) if(root){visit(root,true);root.removeFromParent();}
+  visit(scene,false);
+  for(const t of [scene.background,scene.environment]) if(t&&t.isTexture) textures.delete(t);
+  geometries.forEach(g=>g.dispose());materials.forEach(m=>m.dispose());textures.forEach(t=>t.dispose());
+}
+
 function ensureSpiderPlayer() {
-  if (player) scene.remove(player);
+  if (player) disposeTransientObjects([player]);
   player = makeSpider();
   const light = new THREE.PointLight(0xffe0a0, 2.6, 28, 1.6); light.position.set(0, 1.2, 0.6); player.add(light); player.userData.light = light;
   scene.add(player);
 }
 function ensurePlayer() {
-  if (player) scene.remove(player);
+  if (player) disposeTransientObjects([player]);
   player = (selectedTheme === 'goldmantis') ? makeGoldMantis() : makeBeetle(selectedColor, true, selectedTheme);
   player.userData.keys = new Set();
   const hk = makeKey(0xffffff); hk.scale.set(0.6, 0.6, 0.6); hk.position.set(0.55, 0.35, 0.7); hk.rotation.set(0, Math.PI / 2, 0); hk.visible = false; player.add(hk); player.userData.handKey = hk;
   scene.add(player);
-  if (player2) { scene.remove(player2); player2 = null; }
+  if (player2) { disposeTransientObjects([player2]); player2 = null; }
   if (вдвоём) {
     player2 = makeBeetle(0xffd34d, true);              // 🟡 второй жучок — жёлтый, тоже светится
     player2.userData.keys = new Set();
@@ -2591,6 +2608,14 @@ window.__мкИгра = {
   убрать(g) { scene.remove(g); },
 };
 
+
+// Отпускаем управление, если браузер не прислал keyup/pointerup при уходе из игры.
+function resetFocusInput(){
+  for (const k of Object.keys(keys)) keys[k] = false;
+  stickEnd();dU=dD=dL=dR=d2U=d2D=d2L=d2R=false;throttle=turn=throttle2=turn2=0;
+}
+addEventListener('blur',resetFocusInput);
+document.addEventListener('visibilitychange',()=>{if(document.hidden)resetFocusInput();});
 window.__dbg = {
   get state(){return state;},
   pause(v){artPaused=!!v;},
