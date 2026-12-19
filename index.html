@@ -269,7 +269,7 @@ window.MarkScare = (() => {
   <link rel="apple-touch-icon-precomposed" sizes="180x180" href="apple-touch-icon.png">
   <meta name="msapplication-TileImage" content="icon-192.png">
   <meta name="msapplication-TileColor" content="#c81414">
-  <script>window.__APP_VER = "73aea68165";</script>
+  <script>window.__APP_VER = "a52fdf4ec0";</script>
 </head>
 <body>
 <div id="app"></div>
@@ -859,7 +859,7 @@ function видитЛи(x1, z1, x2, z2) {
   const d = Math.hypot(x2 - x1, z2 - z1), шаг = CELL * 0.3;
   for (let s = шаг; s < d; s += шаг) {
     const t = s / d, cc = cellOf(x1 + (x2 - x1) * t, z1 + (z2 - z1) * t);
-    if (isWallCell(cc.r, cc.c)) return false;
+    if (isBlocked(cc.r, cc.c)) return false;
   }
   return true;
 }
@@ -1428,37 +1428,93 @@ let birdTimer = null;
 function chirp() { if (!actx) return; const o = actx.createOscillator(), g = actx.createGain(); o.type = 'sine'; const f = 1800 + Math.random() * 2200, t = actx.currentTime; o.frequency.setValueAtTime(f, t); o.frequency.linearRampToValueAtTime(f * 1.4, t + 0.06); o.frequency.linearRampToValueAtTime(f * 0.9, t + 0.12); g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.1, t + 0.02); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.16); o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + 0.18); }
 function startBirds() { if (birdTimer) return; chirp(); birdTimer = setInterval(() => { chirp(); if (Math.random() < 0.5) setTimeout(chirp, 80); }, 360); }
 function stopBirds() { if (birdTimer) { clearInterval(birdTimer); birdTimer = null; } }
-let drone = null, creepyTimer = null;
+// A separate master gate also silences the LFO and stings during quiet spells.
+let drone=null;
+const horrorAudio={phase:'music',left:9,event:3,rustle:0,gate:1};
+let rustleBuffer=null,feetBuffer=null;
+const spiderSteps=new WeakMap();
+function noiseBuffer(kind) {
+  const duration=kind==='rustle'?.65:.14,b=actx.createBuffer(1,Math.ceil(actx.sampleRate*duration),actx.sampleRate),a=b.getChannelData(0);
+  let smooth=0;
+  for(let i=0;i<a.length;i++) {
+    const t=i/actx.sampleRate,n=Math.random()*2-1;smooth=.8*smooth+.2*n;
+    a[i]=kind==='rustle'?(n-smooth)*Math.sin(Math.PI*t/duration)*(.32+.18*Math.sin(t*74)):
+      (smooth*.5+Math.sin(t*900)*.12)*Math.exp(-t*48)*Math.min(1,t/.003);
+  }
+  return b;
+}
+function softNoise(buffer,volume,pan=0,delay=0) {
+  if(!actx||actx.state!=='running'||document.hidden)return;
+  const s=actx.createBufferSource(),g=actx.createGain(),p=actx.createStereoPanner();s.buffer=buffer;
+  g.gain.value=volume;p.pan.value=Math.max(-1,Math.min(1,pan));s.connect(g);g.connect(p);p.connect(actx.destination);
+  s.onended=()=>{s.disconnect();g.disconnect();p.disconnect();};s.start(actx.currentTime+delay);
+}
 function creepySting() {
-  if (!actx) return; const t = actx.currentTime; const base = 280 + Math.random() * 520;
-  for (const mult of [1, 1.414]) { // тритон — самый зловещий интервал
-    const o = actx.createOscillator(), g = actx.createGain(); o.type = 'triangle'; o.frequency.value = base * mult;
-    g.gain.setValueAtTime(0.0001, t); g.gain.linearRampToValueAtTime(0.05, t + 0.3); g.gain.exponentialRampToValueAtTime(0.0001, t + 1.7);
-    o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + 1.8);
+  if(!drone||!actx)return;const t=actx.currentTime,base=280+Math.random()*520;
+  for(const mult of [1,1.414]) {
+    const o=actx.createOscillator(),g=actx.createGain();o.type='triangle';o.frequency.value=base*mult;
+    g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(.035,t+.3);g.gain.exponentialRampToValueAtTime(.0001,t+1.7);
+    o.connect(g);g.connect(drone.bus);o.onended=()=>{o.disconnect();g.disconnect();};o.start(t);o.stop(t+1.8);
   }
 }
 function heartbeat() {
-  if (!actx) return; const t = actx.currentTime;
-  for (const off of [0, 0.24]) { const o = actx.createOscillator(), g = actx.createGain(); o.type = 'sine'; o.frequency.setValueAtTime(62, t + off); o.frequency.exponentialRampToValueAtTime(34, t + off + 0.15); g.gain.setValueAtTime(0.2, t + off); g.gain.exponentialRampToValueAtTime(0.0001, t + off + 0.22); o.connect(g); g.connect(actx.destination); o.start(t + off); o.stop(t + off + 0.27); }
+  if(!drone||!actx)return;const t=actx.currentTime;
+  for(const off of [0,.24]) {
+    const o=actx.createOscillator(),g=actx.createGain();o.frequency.setValueAtTime(62,t+off);o.frequency.exponentialRampToValueAtTime(34,t+off+.15);
+    g.gain.setValueAtTime(.12,t+off);g.gain.exponentialRampToValueAtTime(.0001,t+off+.22);
+    o.connect(g);g.connect(drone.bus);o.onended=()=>{o.disconnect();g.disconnect();};o.start(t+off);o.stop(t+off+.27);
+  }
 }
-function startDrone() { if(window.MarkSeason?.id)return; /* seasonal music */
-  if (!actx || drone) return;
-  const g = actx.createGain(); g.gain.value = 0; g.connect(actx.destination);
-  const f = actx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 320; f.connect(g);
-  const o1 = actx.createOscillator(); o1.type = 'sawtooth'; o1.frequency.value = 48;
-  const o2 = actx.createOscillator(); o2.type = 'sawtooth'; o2.frequency.value = 48.7;
-  const o3 = actx.createOscillator(); o3.type = 'sawtooth'; o3.frequency.value = 72.6;
-  o1.connect(f); o2.connect(f); o3.connect(f); o1.start(); o2.start(); o3.start();
-  const lfo = actx.createOscillator(); lfo.type = 'sine'; lfo.frequency.value = 0.12; const lfoG = actx.createGain(); lfoG.gain.value = 0.025; lfo.connect(lfoG); lfoG.connect(g.gain); lfo.start();
-  g.gain.linearRampToValueAtTime(0.06, actx.currentTime + 2);
-  drone = { g, o1, o2, o3, lfo };
-  creepyTimer = setInterval(() => { if (Math.random() < 0.55) creepySting(); if (Math.random() < 0.4) heartbeat(); }, 3400);
+function horrorGate(value) {
+  if(!drone||horrorAudio.gate===value)return;horrorAudio.gate=value;
+  const p=drone.bus.gain,t=actx.currentTime;p.cancelScheduledValues(t);p.setValueAtTime(p.value,t);p.linearRampToValueAtTime(value,t+(value?.45:.22));
+}
+function startDrone() {
+  if(window.MarkSeason?.id||!actx||drone)return;
+  const bus=actx.createGain(),g=actx.createGain(),f=actx.createBiquadFilter();bus.connect(actx.destination);g.connect(bus);f.type='lowpass';f.frequency.value=320;f.connect(g);
+  const oscillators=[48,48.7,72.6].map(freq=>{const o=actx.createOscillator();o.type='sawtooth';o.frequency.value=freq;o.connect(f);o.start();return o;});
+  const lfo=actx.createOscillator(),lfoG=actx.createGain();lfo.frequency.value=.12;lfoG.gain.value=.025;lfo.connect(lfoG);lfoG.connect(g.gain);lfo.start();g.gain.value=0;g.gain.linearRampToValueAtTime(.06,actx.currentTime+2);
+  drone={bus,g,f,lfo,lfoG,oscillators};Object.assign(horrorAudio,{phase:'music',left:8+Math.random()*6,event:3,rustle:0,gate:1});
 }
 function stopDrone() {
-  if (creepyTimer) { clearInterval(creepyTimer); creepyTimer = null; }
-  if (!drone) return; const d = drone; d.g.gain.linearRampToValueAtTime(0, actx.currentTime + 0.4);
-  setTimeout(() => { try { d.o1.stop(); d.o2.stop(); d.o3.stop(); d.lfo.stop(); } catch (e) {} }, 500); drone = null;
+  if(!drone)return;horrorGate(0);const d=drone;drone=null;
+  for(const o of [...d.oscillators,d.lfo])o.stop(actx.currentTime+.25);
+  d.lfo.onended=()=>{for(const n of [...d.oscillators,d.lfo,d.lfoG,d.f,d.g,d.bus])n.disconnect();};
 }
+function tickHorrorAmbience(dt) {
+  if(!drone)return;
+  const active=!document.hidden&&!artPaused&&['play','secretMaze','clearing3d','netHunt'].includes(state);
+  if(!active){horrorGate(0);return;}
+  if(actx.state!=='running')return;
+  horrorAudio.left-=dt;horrorAudio.event-=dt;
+  if(horrorAudio.left<=0) {
+    if(horrorAudio.phase==='music'){horrorAudio.phase='quiet';horrorAudio.left=2.2+Math.random();horrorAudio.rustle=.45;}
+    else {horrorAudio.phase='music';horrorAudio.left=8+Math.random()*6;horrorAudio.event=2.5;}
+  }
+  horrorGate(horrorAudio.phase==='quiet'?0:1);
+  if(horrorAudio.phase==='quiet') {
+    horrorAudio.rustle-=dt;
+    if(horrorAudio.rustle<=0) {rustleBuffer=rustleBuffer||noiseBuffer('rustle');softNoise(rustleBuffer,.055,Math.random()*1.4-.7);horrorAudio.rustle=1.5;}
+  } else if(horrorAudio.event<=0) {horrorAudio.event=3.4;if(Math.random()<.55)creepySting();if(Math.random()<.4)heartbeat();}
+}
+function tickSpiderFootsteps() {
+  const list=state==='play'?[spider]:state==='clearing3d'?clearSpiders:state==='webBoss'?[spider]:[];
+  for(const e of list) {
+    if(!e)continue;const p=e.position;let prev=spiderSteps.get(e);
+    if(!prev){spiderSteps.set(e,{x:p.x,z:p.z,travel:0,side:1});continue;}
+    const moved=Math.hypot(p.x-prev.x,p.z-prev.z);prev.x=p.x;prev.z=p.z;
+    if(artPaused||document.hidden||!actx||actx.state!=='running'||moved>1.5||p.y>.3){prev.travel=0;continue;}
+    if(moved<.0005)continue;
+    let listener=player,near=Infinity;
+    for(const bug of [player,...(вдвоём&&player2?[player2]:[])])if(bug){const d=dist(p.x,p.z,bug.userData.x,bug.userData.z);if(d<near){near=d;listener=bug;}}
+    if(near>18){prev.travel=0;continue;}
+    prev.travel+=moved;if(prev.travel<.85)continue;prev.travel%=.85;prev.side*=-1;
+    const volume=.13*Math.pow(1-near/18,1.5)*(state==='play'&&!видитЛи(p.x,p.z,listener.userData.x,listener.userData.z)?.4:1);
+    feetBuffer=feetBuffer||noiseBuffer('feet');
+    for(let i=0;i<3;i++)softNoise(feetBuffer,volume*(1-i*.17),prev.side*.25,i*.035);
+  }
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)horrorGate(0);});
 
 // ==========================================================================
 //  УПРАВЛЕНИЕ
@@ -1637,7 +1693,8 @@ function buildChapter(idx) {
   const deadEnds = floorCells.filter(fc => openNeighbors(fc.r, fc.c).length === 1 && !(fc.r === startCell.r && fc.c === startCell.c) && !(fc.r === exitCell.r && fc.c === exitCell.c));
   deadEnds.sort((a, b) => (Math.abs(b.r - startCell.r) + Math.abs(b.c - startCell.c)) - (Math.abs(a.r - startCell.r) + Math.abs(a.c - startCell.c)));
 
-  const used = new Set([ckey(startCell.r, startCell.c), ckey(exitCell.r, exitCell.c)]);
+  // Spawn cells must never become locked pockets after the actors are placed.
+  const used = new Set([startCell, exitCell, spiderCell, ...botCells].map(c => ckey(c.r, c.c)));
   const flyPlace = []; // {r,c,lockedBy}
   let deIdx = 0;
   const takeDeadEnd = () => { while (deIdx < deadEnds.length) { const de = deadEnds[deIdx++]; if (!used.has(ckey(de.r, de.c))) return de; } return null; };
@@ -1859,6 +1916,7 @@ function buildLobby() {
   artLobbyDetails();
 }
 function enterLobby() {
+  stopDrone(); stopBirds();
   MarkScare.stop();document.getElementById('scare').style.display='none';
   if(trial) clearTrialWorld();
   document.body.classList.remove('secretMaze');
@@ -1895,6 +1953,8 @@ function reenterChapter() {
   player.userData.x = playerStartPos.x; player.userData.z = playerStartPos.z; player.userData.heading = 0; player.userData.y = 0; player.userData.vy = 0; player.userData.grounded = true; ставимВторого();
   spider.userData.x = spiderStartPos.x; spider.userData.z = spiderStartPos.z; spider.userData.wander = null; spider.userData.seen = null;
   softResetItems(); graceT = 2.2; gameTime = 0; state = 'play';
+  spider.userData.navPoint=null;spider.userData.stuck=0;
+  stopDrone();if(CHAPTERS[currentChapter].music)startDrone();
   document.getElementById('flyCount').textContent = Math.min(flyCollected, flyTotal);
   document.getElementById('chapter').textContent = 'Глава ' + (currentChapter + 1);
 }
@@ -2024,7 +2084,8 @@ function enterClearing3d() {
 
 function moveEntity(e, mx, mz, speed, dt) {
   const l = Math.hypot(mx, mz); if (!(l > 0.001)) return false;
-  const vx = mx / l * speed * dt, vz = mz / l * speed * dt;
+  const step = Math.min(l, speed * dt);
+  const vx = mx / l * step, vz = mz / l * step;
   if (!Number.isFinite(vx) || !Number.isFinite(vz)) return false;
   let moved = false;
   if (isFree(e.userData.x + vx, e.userData.z)) { e.userData.x += vx; moved = true; }
@@ -2033,11 +2094,67 @@ function moveEntity(e, mx, mz, speed, dt) {
   return moved;
 }
 function stepTarget(e, tr, tc) {
-  const cell = cellOf(e.userData.x, e.userData.z);
-  if (isBlocked(cell.r, cell.c) || !Number.isFinite(tr) || !Number.isFinite(tc)) return new THREE.Vector3(e.userData.x, 0, e.userData.z);
+  const u = e.userData, cell = cellOf(u.x, u.z);
+  const stay = () => new THREE.Vector3(u.x, 0, u.z);
+  if (isBlocked(cell.r, cell.c) || !Number.isFinite(tr) || !Number.isFinite(tc)) { u.navPoint = null; return stay(); }
+  // Finish the corridor segment before choosing another: rounded cells change
+  // halfway through a segment and used to make the spider cut into wall corners.
+  if (u.navPoint) {
+    const n = cellOf(u.navPoint.x, u.navPoint.z);
+    if (isBlocked(n.r, n.c) || dist(u.x,u.z,u.navPoint.x,u.navPoint.z) > CELL * 1.6) u.navPoint = null;
+    else if (dist(u.x,u.z,u.navPoint.x,u.navPoint.z) > .035) return u.navPoint;
+    else u.navPoint = null;
+  }
+  const center = cellCenter(cell.r,cell.c);
+  if (dist(u.x,u.z,center.x,center.z) > .035) { u.navPoint = center; return center; }
   const path = bfsPath(cell.r, cell.c, tr, tc);
-  if (path.length >= 2) { const n = path[1]; return cellCenter(n[0], n[1]); } // шаг пути = [r, c]
-  return cellCenter(tr, tc);
+  if (path.length >= 2) { u.navPoint = cellCenter(path[1][0],path[1][1]); return u.navPoint; }
+  return stay(); // an unreachable goal must never become a straight line through a wall
+}
+function reachablePatrolCell(e) {
+  const start = cellOf(e.userData.x,e.userData.z), q = [start], seen = new Set([start.r*COLS+start.c]);
+  for(let i=0;i<q.length;i++) for(const [dr,dc] of [[1,0],[-1,0],[0,1],[0,-1]]) {
+    const r=q[i].r+dr,c=q[i].c+dc,k=r*COLS+c;
+    if(!seen.has(k)&&!isBlocked(r,c)&&!doorMap.has(k)) {seen.add(k);q.push({r,c});}
+  }
+  const choices=q.filter(c=>Math.abs(c.r-start.r)+Math.abs(c.c-start.c)>2);
+  return (choices.length?choices:q)[Math.floor(Math.random()*(choices.length||q.length))];
+}
+function spiderRefuge(x,z) { const c=cellOf(x,z); return inSafeZone(x,z)||doorMap.has(c.r*COLS+c.c); }
+function updateHuntingSpider(dt,now,px,pz) {
+  const u=spider.userData; let target=null,tdist=DETECT;
+  if(graceT<=0&&spiderChase) {
+    const candidates=[{x:px,z:pz},...(вдвоём&&player2?[player2.userData]:[]),...bots.map(b=>b.userData)];
+    for(const c of candidates) {
+      const d=dist(u.x,u.z,c.x,c.z);
+      if(d<tdist&&!spiderRefuge(c.x,c.z)&&видитЛи(u.x,u.z,c.x,c.z)) {tdist=d;target={x:c.x,z:c.z};}
+    }
+  }
+  if(target) {if(!u.seen)spiderSpotted();u.seen={...target,t:3.5};}
+  else if(u.seen) {
+    u.seen.t-=dt;
+    if(u.seen.t<=0||spiderRefuge(u.seen.x,u.seen.z)||dist(u.x,u.z,u.seen.x,u.seen.z)<1)u.seen=null;
+    else target=u.seen;
+  }
+  let goal;
+  if(target) {
+    const c=cellOf(target.x,target.z),here=cellOf(u.x,u.z);
+    if(isBlocked(c.r,c.c)||(!u.navPoint&&(c.r!==here.r||c.c!==here.c)&&!bfsPath(here.r,here.c,c.r,c.c).length)) {target=null;u.seen=null;}
+    else goal=(here.r===c.r&&here.c===c.c&&!u.navPoint)?target:stepTarget(spider,c.r,c.c);
+  }
+  if(!target) {
+    if(!u.wander||dist(u.x,u.z,u.wander.x,u.wander.z)<.1||isBlocked(u.wtarget.r,u.wtarget.c)) {
+      u.wtarget=reachablePatrolCell(spider);u.wander=cellCenter(u.wtarget.r,u.wtarget.c);
+    }
+    goal=stepTarget(spider,u.wtarget.r,u.wtarget.c);
+  }
+  const moved=moveEntity(spider,goal.x-u.x,goal.z-u.z,spiderSpeedCur*(target?1.15:.55),dt);
+  u.stuck=moved?0:(u.stuck||0)+dt;
+  if(u.stuck>.45) {u.navPoint=null;u.wander=null;u.seen=null;u.stuck=0;}
+  spider.position.set(u.x,0,u.z);spider.rotation.y=u.heading;animateLegs(spider,moved,now*1.4);
+  for(const b of bots)if(dist(u.x,u.z,b.userData.x,b.userData.z)<CATCH&&!spiderRefuge(b.userData.x,b.userData.z)) {
+    const rc=reachablePatrolCell(spider),p=cellCenter(rc.r,rc.c);b.userData.x=p.x;b.userData.z=p.z;b.userData.wander=null;b.userData.navPoint=null;
+  }
 }
 function sanitize(e) { if (!e || !e.userData) return; if (!Number.isFinite(e.userData.x) || !Number.isFinite(e.userData.z)) { const rc = randFloorCell(); const p = cellCenter(rc.r, rc.c); e.userData.x = p.x; e.userData.z = p.z; e.userData.y = 0; e.userData.vy = 0; } }
 
@@ -2385,7 +2502,7 @@ const clock = new THREE.Clock();
 function tick() {
   const dt = Math.min(clock.getDelta(), 0.05);
   requestAnimationFrame(tick);
-  if(artPaused){drawFrame();return;}
+  if(artPaused){tickHorrorAmbience(0);tickSpiderFootsteps();drawFrame();return;}
   const now = performance.now() * 0.001;
 
   if(state==='netHunt'){readControls();movePlayer(dt,isFree);updateCamera(dt);}
@@ -2406,8 +2523,6 @@ function tick() {
     if (light) { light.intensity = 2.8 + danger * 6.5; light.distance = 30 + danger * 10; light.color.setRGB(1, 0.82 - danger * 0.55, 0.30 - danger * 0.30); }
     if (gm) { gm.material.emissive.setRGB(1, 0.82 - danger * 0.5, 0.20); gm.material.emissiveIntensity = 1.1 + danger * 1.3; }
     if (spider.userData.marker) spider.userData.marker.visible = danger > 0.15;
-    footAccum += dt; const fi = 0.7 - danger * 0.5;
-    if (danger > 0.06 && footAccum > fi) { footAccum = 0; thump(0.05 + danger * 0.5); }
 
     // боты — живые: бродят, подпрыгивают, в панике убегают от паука
     for (const b of bots) {
@@ -2432,35 +2547,7 @@ function tick() {
       b.position.set(b.userData.x, b.userData.y, b.userData.z); b.rotation.y = b.userData.heading; animateLegs(b, bm, now + b.id);
     }
 
-    // 🕷 паук-по-зрению (просьба Марка 05.09): пока НЕ ВИДИТ — спокойно патрулирует лабиринт;
-    // ЗАМЕТИЛ (прямая видимость, стены закрывают) — БЕЖИТ на тебя. Потерял из виду —
-    // добегает до места, где видел в последний раз, и снова патрулирует.
-    let target = null, tdist = DETECT;
-    if (graceT <= 0 && spiderChase) {
-      const pd = dist(spider.userData.x, spider.userData.z, px, pz);
-      if (pd < tdist && !inSafeZone(px, pz) && видитЛи(spider.userData.x, spider.userData.z, px, pz)) { tdist = pd; target = { x: px, z: pz }; }
-      if (вдвоём && player2) { const q = player2.userData, qd = dist(spider.userData.x, spider.userData.z, q.x, q.z);
-        if (qd < tdist && !inSafeZone(q.x, q.z) && видитЛи(spider.userData.x, spider.userData.z, q.x, q.z)) { tdist = qd; target = { x: q.x, z: q.z }; } }
-      for (const b of bots) { const bd2 = dist(spider.userData.x, spider.userData.z, b.userData.x, b.userData.z); if (bd2 < tdist && видитЛи(spider.userData.x, spider.userData.z, b.userData.x, b.userData.z)) { tdist = bd2; target = { x: b.userData.x, z: b.userData.z }; } }
-    }
-    if (target) {                                     // увидел — запоминаем и злимся
-      if (!spider.userData.seen) { spiderSpotted(); } // первый раз заметил — рывок и звук
-      spider.userData.seen = { x: target.x, z: target.z, t: 3.5 };
-    } else if (spider.userData.seen) {                // цели не видно — бежим к последнему месту
-      spider.userData.seen.t -= dt;
-      if (spider.userData.seen.t <= 0 ||
-          dist(spider.userData.x, spider.userData.z, spider.userData.seen.x, spider.userData.seen.z) < 2)
-        spider.userData.seen = null;                  // добежал/забыл — снова патруль
-      else target = { x: spider.userData.seen.x, z: spider.userData.seen.z };
-    }
-    let sgoal;
-    if (target) { const tc = cellOf(target.x, target.z); sgoal = stepTarget(spider, tc.r, tc.c); }
-    else { if (!spider.userData.wander || dist(spider.userData.x, spider.userData.z, spider.userData.wander.x, spider.userData.wander.z) < 1.5) { const rc = randFloorCell(); spider.userData.wander = cellCenter(rc.r, rc.c); spider.userData.wtarget = rc; } sgoal = stepTarget(spider, spider.userData.wtarget.r, spider.userData.wtarget.c); }
-    // на патруле паук идёт спокойно, на погоне — БЕЖИТ
-    const smoved = moveEntity(spider, sgoal.x - spider.userData.x, sgoal.z - spider.userData.z, spiderSpeedCur * (target ? 1.15 : 0.55), dt);
-    if (!smoved && !target) { spider.userData.stuck = (spider.userData.stuck || 0) + dt; if (spider.userData.stuck > 0.4) { const rc = randFloorCell(); spider.userData.wander = cellCenter(rc.r, rc.c); spider.userData.wtarget = rc; spider.userData.stuck = 0; } } else spider.userData.stuck = 0;
-    spider.position.set(spider.userData.x, 0, spider.userData.z); spider.rotation.y = spider.userData.heading; animateLegs(spider, smoved, now * 1.4);
-    for (const b of bots) { if (dist(spider.userData.x, spider.userData.z, b.userData.x, b.userData.z) < CATCH) { const rc = randFloorCell(); const p = cellCenter(rc.r, rc.c); b.userData.x = p.x; b.userData.z = p.z; b.userData.wander = null; } }
+    updateHuntingSpider(dt,now,px,pz);
 
     // ключи
     for (const k of keys2) { if (k.collected) continue; k.mesh.rotation.y += dt * 2; k.mesh.position.y = 1.0 + Math.sin(now * 2) * 0.12; if (dist(px, pz, k.mesh.position.x, k.mesh.position.z) < 1.9) { k.collected = true; k.mesh.visible = false; player.userData.keys.add(k.color); heldKey = k.color; showToast('🔑 Ключ (' + k.name + ') — в руке! Иди к двери.'); thump(0.18); document.getElementById('keysHud').textContent = '🔑 ключей: ' + player.userData.keys.size; } }
@@ -2635,6 +2722,7 @@ function tick() {
     else if (spiderTimer <= 0) endSpiderMode('⏱ Время вышло! Поймано ' + spiderCaught + ' из ' + spiderTotal + (spiderEscaped ? ', сбежало ' + spiderEscaped : ''));
     updateCamera(dt);
   }
+  tickHorrorAmbience(dt);tickSpiderFootsteps();
   drawFrame();
 }
 tick();
